@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import time
 import unittest
 
 
-SUPPORTED_VERSION = "1.2.7"
+SUPPORTED_VERSION = "1.3.2"
 NEEDLE = "behavioral_fixture_hit"
 
 
@@ -237,6 +238,52 @@ class TgrepCliTest(unittest.TestCase):
         self.assertIn(NEEDLE, partial.stdout)
         self.assertTrue(partial.stderr.strip())
 
+    def test_file_granular_result_limit(self) -> None:
+        (self.root / "a.txt").write_text(f"{NEEDLE}\n" * 3, encoding="utf-8")
+        (self.root / "b.txt").write_text(f"{NEEDLE}\n", encoding="utf-8")
+        self.cli("index", "--index-path", str(self.index), ".")
+        for mode in (("--index-path", str(self.index)), ("--no-index",)):
+            with self.subTest(mode=mode):
+                limited = self.cli(
+                    *mode, "--sort", "path", "--max-results", "2", "-F", "--", NEEDLE, "."
+                )
+                rows = limited.stdout.splitlines()
+                self.assertEqual(len(rows), 3)
+                self.assertTrue(all("a.txt:" in row for row in rows))
+        for option in ("-l", "--files-without-match", "-c", "--count-matches", "-q", "--files"):
+            with self.subTest(option=option):
+                arguments = (".",) if option == "--files" else ("--", NEEDLE, ".")
+                rejected = self.cli("--max-results", "2", option, *arguments, expected=2)
+                self.assertIn("cannot be used with", rejected.stderr)
+
+    def test_match_context_preserves_json_offsets(self) -> None:
+        line = "éαTOKEN界β\n"
+        (self.root / "excerpt.txt").write_text(line, encoding="utf-8")
+        self.cli("index", "--index-path", str(self.index), ".")
+        options = ("--index-path", str(self.index), "-g", "excerpt.txt", "--match-context", "1")
+        excerpt = self.cli(*options, "-n", "--column", "-b", "-I", "-F", "--", "TOKEN", ".")
+        self.assertEqual(excerpt.stdout, "1:5:4:αTOKEN界\n")
+        result = self.cli(*options, "--json", "-F", "--", "TOKEN", ".")
+        records = [json.loads(row) for row in result.stdout.splitlines()]
+        matches = [record["data"] for record in records if record["type"] == "match"]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["lines"], {"text": line})
+        self.assertEqual(matches[0]["submatches"], [{"start": 4, "end": 9, "match": {"text": "TOKEN"}}])
+
+    def test_pattern_sources_and_concatenated_alternation(self) -> None:
+        (self.root / "visible.py").write_text("AlphaRun; AlphaWalk\n", encoding="utf-8")
+        (self.root / "other.js").write_text("AlphaSkip; BetaWalk\n", encoding="utf-8")
+        patterns = self.scratch / "patterns"
+        patterns.write_text("AlphaWalk\n", encoding="utf-8")
+        self.cli("index", "--index-path", str(self.index), ".")
+        indexed = ("--index-path", str(self.index), "-l")
+        combined = self.cli(*indexed, "-F", "-e", "BetaWalk", "-f", str(patterns), "--", ".")
+        self.assertEqual(self.paths(combined.stdout), {"visible.py", "other.js"})
+        file_only = self.cli(*indexed, "-F", "-f", str(patterns), "--", ".")
+        self.assertEqual(self.paths(file_only.stdout), {"visible.py"})
+        alternate = self.cli(*indexed, "--", "Alpha(Run|Walk)", ".")
+        self.assertEqual(self.paths(alternate.stdout), {"visible.py"})
+
     @unittest.skipIf(os.name == "nt", "Unix-only unrepresentable index paths")
     def test_unrepresentable_index_names_remain_searchable_by_scan(self) -> None:
         special = "special_filename_content"
@@ -263,6 +310,10 @@ class TgrepCliTest(unittest.TestCase):
 
     def test_ordinary_server_cold_to_ready(self) -> None:
         assert TGREP is not None
+        batch = self.root / "batch"
+        batch.mkdir()
+        for number in range(70):
+            (batch / f"{number:02d}.txt").write_text("batch_marker\n" * 3, encoding="utf-8")
         server_index = self.scratch / "server-index"
         log_path = self.scratch / "ordinary-daemon.log"
         descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -306,6 +357,38 @@ class TgrepCliTest(unittest.TestCase):
                 self.assertEqual(matches(first.stdout), matches(ready.stdout))
                 self.assertEqual(len(matches(ready.stdout)), 3)
                 self.assertIn("(via server)", ready.stdout + ready.stderr)
+                info = json.loads((server_index / "serve.json").read_text())
+                request = {
+                    "jsonrpc": "2.0",
+                    "method": "search",
+                    "id": 7,
+                    "params": {"pattern": "batch_marker", "stream": True},
+                }
+                with socket.create_connection(("127.0.0.1", info["port"]), timeout=5) as connection:
+                    connection.sendall((json.dumps(request) + "\n").encode())
+                    with connection.makefile() as replies:
+                        partial = json.loads(replies.readline())
+                        final = json.loads(replies.readline())
+                self.assertEqual(partial["id"], 7)
+                self.assertEqual(final["id"], 7)
+                self.assertTrue(partial["result"]["partial"])
+                self.assertNotIn("partial", final["result"])
+                self.assertGreater(partial["result"]["searched"], 0)
+                self.assertLess(partial["result"]["searched"], 70)
+                self.assertEqual(
+                    len(partial["result"]["matches"]) + len(final["result"]["matches"]), 210
+                )
+                streamed = self.cli(
+                    "--index-path", str(server_index), "-F", "--", "batch_marker", "batch"
+                )
+                self.assertEqual(len(streamed.stdout.splitlines()), 210)
+                self.assertEqual(len(set(streamed.stdout.splitlines())), 70)
+                limited = self.cli(
+                    "--index-path", str(server_index), "--max-results", "2",
+                    "-F", "--", "batch_marker", "batch"
+                )
+                self.assertEqual(len(limited.stdout.splitlines()), 3)
+                self.assertEqual(len(set(limited.stdout.splitlines())), 1)
             finally:
                 stop_owned_process(child)
 
