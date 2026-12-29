@@ -9,10 +9,13 @@ with [microsoft/tgrep](https://github.com/microsoft/tgrep). It helps an agent
 choose an inexpensive one-off scan, a bounded local index, a managed search
 server, or an exact current-filesystem scan.
 
-Version **1.2.0** is checked against **tgrep 1.3.2**. It covers file-granular
-result limits, same-line excerpts, multiple patterns, streamed output and an optional
+Version **1.3.0** is checked against **tgrep 1.3.4**. It covers authenticated
+ordinary servers, working-directory-relative globs, streamed output and an optional
 [managed-v2 shared-worktree route](skill/tgrep-search/references/shared-worktrees.md).
 Shared mode remains opt-in and requires a host-owned supervised lifecycle.
+
+After upgrading, restart ordinary servers you manage with the new binary.
+The CLI handles authentication. Keep the private `serve.json` out of Git and logs.
 
 For small or one-off searches, `rg` is the default (including hidden-file and
 exact current-filesystem searches); an already-available `tgrep` may also be

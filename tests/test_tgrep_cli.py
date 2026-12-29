@@ -13,7 +13,7 @@ import time
 import unittest
 
 
-SUPPORTED_VERSION = "1.3.2"
+SUPPORTED_VERSION = "1.3.4"
 NEEDLE = "behavioral_fixture_hit"
 
 
@@ -308,6 +308,36 @@ class TgrepCliTest(unittest.TestCase):
         )
         self.assertEqual(scanned.stdout.count(special), expected_files)
 
+    def test_globs_follow_working_directory(self) -> None:
+        assert TGREP is not None
+        sub = self.root / "sub"
+        (sub / "lib").mkdir(parents=True)
+        (sub / "lib" / "hit.py").write_text(NEEDLE)
+        (sub / "other.py").write_text(NEEDLE)
+        self.cli("index", "--index-path", str(self.index), "sub")
+        for mode in (["--no-index"], ["--index-path", str(self.index)]):
+            for cwd, glob, root in ((self.root, "sub/lib/**", "sub"), (sub, "lib/**", ".")):
+                hits = run([TGREP, *mode, "-g", glob, "-l", "--", NEEDLE, root],
+                           cwd=cwd, env=self.env)
+                self.assertEqual([(cwd / row).resolve() for row in hits.stdout.splitlines()],
+                                 [sub / "lib" / "hit.py"])
+
+    def test_case_precedence_dash_value_and_vimgrep_excerpt(self) -> None:
+        (self.root / "flags.txt").write_text("pre -Needle post\n")
+        args = ("--vimgrep", "-o", "-e", "-nee", "flags.txt")
+        result = self.cli("--case-sensitive", "-i", *args)
+        self.assertEqual(result.stdout.strip(), "flags.txt:1:5:-Nee")
+        self.cli("-i", "--case-sensitive", *args, expected=1)
+
+    @unittest.skipIf(os.name == "nt", "directory symlinks require privileges")
+    def test_linked_index_directory_is_refused(self) -> None:
+        target = self.scratch / "empty"
+        target.mkdir()
+        (self.root / "link").symlink_to(target, target_is_directory=True)
+        result = self.cli("index", "--index-path", "link", ".", expected=2)
+        self.assertIn("linked index", result.stderr)
+        self.assertEqual(list(target.iterdir()), [])
+
     def test_ordinary_server_cold_to_ready(self) -> None:
         assert TGREP is not None
         batch = self.root / "batch"
@@ -357,9 +387,14 @@ class TgrepCliTest(unittest.TestCase):
                 self.assertEqual(matches(first.stdout), matches(ready.stdout))
                 self.assertEqual(len(matches(ready.stdout)), 3)
                 self.assertIn("(via server)", ready.stdout + ready.stderr)
-                info = json.loads((server_index / "serve.json").read_text())
+                record = server_index / "serve.json"
+                if os.name == "posix":
+                    self.assertEqual(record.stat().st_mode & 0o077, 0)
+                info = json.loads(record.read_text())
+                self.assertTrue(bool(info.get("authorization")))
                 request = {
                     "jsonrpc": "2.0",
+                    "authorization": info["authorization"],
                     "method": "search",
                     "id": 7,
                     "params": {"pattern": "batch_marker", "stream": True},
@@ -371,6 +406,8 @@ class TgrepCliTest(unittest.TestCase):
                         final = json.loads(replies.readline())
                 self.assertEqual(partial["id"], 7)
                 self.assertEqual(final["id"], 7)
+                for response in (partial, final):
+                    self.assertEqual(response["instance"], info["instance"])
                 self.assertTrue(partial["result"]["partial"])
                 self.assertNotIn("partial", final["result"])
                 self.assertGreater(partial["result"]["searched"], 0)
