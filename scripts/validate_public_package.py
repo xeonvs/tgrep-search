@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "tgrep-search"
 CANONICAL = ROOT / "skill" / "tgrep-search" / "SKILL.md"
 PACKAGED = PLUGIN / "skills" / "tgrep-search" / "SKILL.md"
+SHARED_WORKTREES = Path("references/shared-worktrees.md")
+CANONICAL_REFERENCE = CANONICAL.parent / SHARED_WORKTREES
+PACKAGED_REFERENCE = PACKAGED.parent / SHARED_WORKTREES
 MANIFESTS = (PLUGIN / ".codex-plugin" / "plugin.json", PLUGIN / ".claude-plugin" / "plugin.json")
 BRAND_ROOT = PLUGIN / "skills" / "tgrep-search" / "assets" / "brand"
 BINARY_ASSETS = {
@@ -25,6 +28,8 @@ def main() -> int:
         *MANIFESTS,
         CANONICAL,
         PACKAGED,
+        CANONICAL_REFERENCE,
+        PACKAGED_REFERENCE,
         BRAND_ROOT / "logo.svg",
         *(PLUGIN / path for path in BINARY_ASSETS),
     )
@@ -60,6 +65,9 @@ def main() -> int:
             if FORBIDDEN.search(content):
                 print("validation failed: forbidden public-content pattern")
                 return 1
+    if CANONICAL_REFERENCE.read_bytes() != PACKAGED_REFERENCE.read_bytes():
+        print("validation failed: packaged shared-worktrees.md differs from canonical source")
+        return 1
     for path in MANIFESTS:
         value = json.loads(path.read_text(encoding="utf-8"))
         if (

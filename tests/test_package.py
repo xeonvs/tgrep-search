@@ -12,6 +12,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackageTest(unittest.TestCase):
+    def test_public_validator_requires_reference_parity(self) -> None:
+        for defect in ("missing canonical", "missing packaged", "different bytes"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory(
+                prefix="tgrep-package-",
+            ) as directory:
+                root = Path(directory)
+                for name in ("scripts", "skill", "plugins"):
+                    shutil.copytree(ROOT / name, root / name)
+                relative = Path("skill/tgrep-search/references/shared-worktrees.md")
+                canonical = root / relative
+                packaged = root / "plugins/tgrep-search/skills" / relative.relative_to("skill")
+                if defect == "missing canonical":
+                    canonical.unlink()
+                elif defect == "missing packaged":
+                    packaged.unlink()
+                else:
+                    packaged.write_bytes(packaged.read_bytes().replace(b"\n", b"\r\n"))
+                result = subprocess.run(
+                    [sys.executable, "-B", str(root / "scripts/validate_public_package.py")],
+                    text=True, capture_output=True, check=False, timeout=10,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("validation failed:", result.stdout)
+
     def test_reference_parity_is_checked(self) -> None:
         with tempfile.TemporaryDirectory(prefix="tgrep-package-") as directory:
             root = Path(directory)
