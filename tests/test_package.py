@@ -70,7 +70,7 @@ class PackageTest(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", workflows)
         self.assertIn("actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", workflows)
         self.assertIn("python-version: '3.15'", workflows)
-        self.assertIn("softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5", workflows)
+        self.assertIn("softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5", workflows)
         self.assertNotIn("a26af69be951a213d495a4c3e4e4022e16d87065", workflows)
         self.assertNotIn("3bb12739c298aeb8a4eeaf626c5b8d85266b0e65", workflows)
 
@@ -108,7 +108,7 @@ class PackageTest(unittest.TestCase):
     def test_codex_interface_paths_and_identity(self) -> None:
         plugin = ROOT / "plugins" / "tgrep-search"
         manifest = json.loads((plugin / ".codex-plugin" / "plugin.json").read_text())
-        self.assertEqual(manifest["version"], "1.2.0")
+        self.assertEqual(manifest["version"], "1.3.0")
         interface = manifest["interface"]
         self.assertEqual(interface["brandColor"], "#67E8F9")
         for key in ("composerIcon", "logo", "logoDark"):
